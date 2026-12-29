@@ -41,6 +41,10 @@ To send shortcuts such as **⌘Tab** to Linux, allow **Accessibility** in
 **Underlay → Settings → Permissions**. You can set up Linux without it.
 [Microphone](docs/peripherals.md#sound) and [camera access](docs/camera.md) are optional too.
 
+Underlay checks for app updates with Sparkle. You can also choose
+**Check for Updates…** from the app or menu-bar menu. Linux is shut down
+before the app quits to install an update.
+
 ## Usage
 
 Hold **⌃⌥⌘** in Linux to see the main shortcuts. To practice switching

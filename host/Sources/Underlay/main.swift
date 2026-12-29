@@ -16,6 +16,7 @@
 // underlayd's arguments here. Ctrl+Option+Command+Q stops the guest.
 import AppKit
 import Carbon.HIToolbox
+import Sparkle
 
 struct Options {
     var underlayd = ""
@@ -108,6 +109,7 @@ struct Options {
 
 final class App: NSObject, NSApplicationDelegate {
     private(set) var options: Options
+    var updaterController: SPUStandardUpdaterController?
     private var changingPresentation = false
     private var pendingScreenChange = false
     var windows: [Int: ScreenWindow] = [:]
@@ -214,6 +216,11 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         remote = Remote(app: self)
         if let dir = options.snapshots { return Snapshots.run(to: URL(fileURLWithPath: dir)) }
+        if options.bundled, !options.background, !Bundled.isDevelopment,
+           Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
+            updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+            updaterController?.updater.checkForUpdatesInBackground()
+        }
         // A development run with a guest named on the command line goes
         // straight to it; the bundle opens on the library.
         guard options.bundled || options.onboarding else { return startLinux() }

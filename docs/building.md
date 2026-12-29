@@ -271,15 +271,16 @@ failed jobs.
    stages a self-contained host with its libraries.
 2. Packaging downloads both artifacts from this run. It verifies the
    host and guest, adds the guest and shaders, signs the app, creates
-   `Underlay.dmg` and verifies the mounted image on macOS 26.
+   `Underlay.dmg`, verifies it on macOS 26 and signs a Sparkle appcast.
 3. Only after verification does CI tag the tested commit and attach the
-   DMG to a draft. Tags do not trigger another build. Review the draft
+   DMG and appcast to a draft. Tags do not trigger another build. Review the draft
    and publish it with `gh release edit v0.5.1 --draft=false --latest`.
+   Publication deploys the latest published appcast alongside the website.
 
 Ordinary pushes to `main` build and test the affected components.
 Only releases and manual runs create a DMG. Run `gh workflow run build.yml`
 to build and verify an ad hoc DMG without tagging a commit or creating a
-release. Only release commits on `main` use the signing certificate.
+release. Only release commits on `main` use the signing certificate, when configured.
 
 The kernel cache covers its recipe, build script and Arch signing key.
 Guest packages depend on the kernel and headers, guest sources and Cargo
@@ -292,9 +293,48 @@ require an exact cache match. On a hit, Homebrew still installs the three
 runtime dependencies (`vulkan-loader`, `spirv-tools` and `zstd`). A miss
 also installs the native build tools.
 
-The release needs `SIGN_P12` (a base64-encoded PKCS #12 file) and
-`SIGN_P12_PASSWORD`. The same certificate keeps macOS permissions
-across updates. Its public half is `dist/release-signing.pem`.
+Optionally set `SIGN_P12` (a base64-encoded PKCS #12 file) and its
+`SIGN_P12_PASSWORD` to sign releases with the certificate whose public
+half is `dist/release-signing.pem`. Verification still requires that
+certificate when one is supplied. Without `SIGN_P12`, releases are
+ad-hoc signed, CI warns, and the draft release identifies the build as
+ad-hoc signed. macOS permissions may need to be granted again after
+updates. Setting a password without a certificate is an error.
+
+Sparkle also needs a separate EdDSA keypair. Use the `generate_keys` tool
+from the Sparkle release matching `host/Package.resolved`, for example:
+
+```sh
+generate_keys --account underlay
+generate_keys --account underlay -x /secure/path/underlay-sparkle-key
+gh secret set SPARKLE_PRIVATE_KEY < /secure/path/underlay-sparkle-key
+```
+
+Set repository variables `SPARKLE_PUBLIC_KEY` to the printed public key
+and `SPARKLE_FEED_URL` to the site's HTTPS appcast URL (for upstream,
+`https://seg6.space/underlay/appcast.xml`). Configure GitHub Pages to use
+GitHub Actions. Keep a secure backup of the private key and remove the
+exported copy after uploading it. Do not rotate the key without planning
+how existing installs will trust the replacement.
+
+Each repository configures its own release URLs, feed and signing keys.
+Builds configured with different keys are not interchangeable as automatic
+updates.
+
+Local and non-release CI bundles default to app version `0.0.0`, so they
+can discover a newer release. To test against a configured feed, export
+`SPARKLE_PUBLIC_KEY` and `SPARKLE_FEED_URL` before building with
+`BUILD_MODE=release`. The separate `underlay-dev` bundle does not run the
+updater. Release CI sets `_APP_VERSION` to the release version; local
+release bundles must set it explicitly:
+
+```sh
+_APP_VERSION=0.5.1 BUILD_MODE=release make
+```
+
+The Sparkle signing key, app version and feed embedded in the DMG are
+checked before appcast generation. Automatic updates require a compatible
+app code signature as well as the Sparkle signing key.
 
 ```sh
 python3 dist/verify-bundle.py --release /Applications/Underlay.app
@@ -310,11 +350,17 @@ in a disposable copy.
 to `dist/bundle.sh -s`.
 
 `dist/release.sh [-n NOTES.md] [-d]` publishes a locally built
-`target/Underlay.dmg` the same way. It requires a clean working tree
-whose `HEAD` matches `origin/main`.
+`target/Underlay.dmg` and generates `target/appcast.xml` the same way.
+Set `GITHUB_REPOSITORY`, `SPARKLE_PUBLIC_KEY` and `SPARKLE_PRIVATE_KEY`
+before running it. It requires a clean working tree whose `HEAD` matches
+`origin/main`.
 
 The [Pages workflow](../.github/workflows/pages.yml) deploys the website
-when a push to `main` changes `site/` or the workflow itself.
+when a push to `main` changes `site/` or the workflow itself, and when a
+release is published. It takes the appcast from the latest published
+release, never from a draft. The `github-pages` environment must allow
+deployments from release tags as well as `main`; remove its deployment
+branch and tag restrictions if deployments should be unrestricted.
 
 ## Tests and checks
 
