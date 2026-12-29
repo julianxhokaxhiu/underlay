@@ -128,11 +128,25 @@ jobs:
             python3 .github/actions/mac/swift-inputs.py target/host-tests
             dist/dev-build.sh test
           fi
+      - name: Test Sparkle appcast generation
+        run: bash tests/appcast.sh
       # Carry the self-contained host across runners, including Homebrew dependencies.
       - name: Stage tested host
         if: needs.plan.outputs.package == 'true'
+        env:
+          _APP_VERSION: ${{ needs.plan.outputs.release || '0.0.0' }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_FEED_URL: ${{ vars.SPARKLE_FEED_URL }}
         run: |
+          if [ -n "${{ needs.plan.outputs.release }}" ]; then
+            test -n "$SPARKLE_PUBLIC_KEY" && test -n "$SPARKLE_FEED_URL" || {
+              echo "::error::Release builds require SPARKLE_PUBLIC_KEY and SPARKLE_FEED_URL repository variables."
+              exit 1
+            }
+          fi
           dist/bundle.sh -o target/Host.app
+          test "$(plutil -extract CFBundleVersion raw target/Host.app/Contents/Info.plist)" = "$_APP_VERSION"
+          test "$(plutil -extract CFBundleShortVersionString raw target/Host.app/Contents/Info.plist)" = "$_APP_VERSION"
           tar -cf target/host.tar -C target Host.app
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.package == 'true'
@@ -146,6 +160,8 @@ jobs:
     if: needs.plan.outputs.package == 'true'
     runs-on: macos-26
     timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -165,14 +181,20 @@ jobs:
       # permissions people gave the app across updates. Without the secret
       # the build is signed ad hoc and is a new app to macOS.
       - name: Signing certificate
+        id: signing
         if: needs.plan.outputs.release != ''
         env:
           SIGN_P12: ${{ secrets.SIGN_P12 }}
           SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
         run: |
           if [ -z "$SIGN_P12" ]; then
-            echo "::error::Release builds require the Underlay signing certificate."
-            exit 1
+            if [ -n "$SIGN_P12_PASSWORD" ]; then
+              echo "::error::SIGN_P12_PASSWORD is set but SIGN_P12 is missing."
+              exit 1
+            fi
+            echo "::warning::No signing certificate configured; this release will be ad-hoc signed and macOS permissions may need to be granted again."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           kc=$RUNNER_TEMP/sign.keychain-db
           pass=$(openssl rand -hex 16)
@@ -191,6 +213,7 @@ jobs:
           [ -n "$id" ] || { echo "no signing identity in the certificate"; exit 1; }
           echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
           echo "SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Bundle
         run: |
           command -v zstd || brew install zstd
@@ -224,10 +247,19 @@ jobs:
             echo "note: the build tree's driver path is in a binary; the app passes its own"
           fi
           exit $fail
+      - name: Generate signed Sparkle appcast
+        if: needs.plan.outputs.release != ''
+        env:
+          _APP_VERSION: ${{ needs.plan.outputs.release }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash dist/appcast.sh
       - uses: actions/upload-artifact@v7
         with:
           name: Underlay
-          path: target/Underlay.dmg
+          path: |
+            target/Underlay.dmg
+            target/appcast.xml
           retention-days: 30
 
   draft:
@@ -246,6 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.release }}
+          UNDERLAY_ADHOC_RELEASE: ${{ needs.package.outputs.signed == 'false' && 'true' || 'false' }}
         run: |
           git tag "v$VERSION" "$GITHUB_SHA"
           git push origin "refs/tags/v$VERSION"

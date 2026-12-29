@@ -92,6 +92,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             }
             _ = add("Settings", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
             _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
+            if let updaterController {
+                let item = menu.addItem(withTitle: "Check for Updates…", action: #selector(updaterController.checkForUpdates(_:)), keyEquivalent: "")
+                item.target = updaterController
+            }
         }
         if canChangePresentation {
             let mode = GuestAction.presentation(windowed: options.windowed)
@@ -276,6 +280,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         let main = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: "About Underlay", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        if let updaterController {
+            app.addItem(withTitle: "Check for Updates…", action: #selector(updaterController.checkForUpdates(_:)),
+                        keyEquivalent: "").target = updaterController
+        }
         if guest {
             app.addItem(.separator())
             app.addItem(withTitle: "Settings", action: #selector(menuSettings), keyEquivalent: ",").target = self
